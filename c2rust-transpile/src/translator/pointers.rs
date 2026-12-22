@@ -1,7 +1,6 @@
 use std::ops::Index;
 
 use c2rust_ast_builder::{mk, properties::Mutability};
-use c2rust_ast_exporter::clang_ast::LRValue;
 use failure::{err_msg, format_err};
 use syn::{BinOp, Expr, Type, UnOp};
 
@@ -209,7 +208,6 @@ impl<'c> Translation<'c> {
         ctx: ExprContext,
         cqual_type: CQualTypeId,
         arg: CExprId,
-        lrvalue: LRValue,
     ) -> TranslationResult<WithStmts<Box<Expr>>> {
         let arg_expr_kind = &self.ast_context.index(arg).kind;
 
@@ -226,14 +224,7 @@ impl<'c> Translation<'c> {
                 } else if let Some(_vla) = self.compute_size_of_expr(cqual_type.ctype) {
                     Ok(val)
                 } else {
-                    let mut val = mk().unary_expr(UnOp::Deref(Default::default()), val);
-
-                    // If the type on the other side of the pointer we are dereferencing is volatile and
-                    // this whole expression is not an LValue, we should make this a volatile read
-                    if lrvalue.is_rvalue() && cqual_type.qualifiers.is_volatile {
-                        val = self.volatile_read(val, cqual_type)?
-                    }
-                    Ok(val)
+                    Ok(mk().unary_expr(UnOp::Deref(Default::default()), val))
                 }
             })
     }

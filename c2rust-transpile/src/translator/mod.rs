@@ -13,6 +13,7 @@ use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
 use log::{error, info, trace, warn};
 use proc_macro2::{Punct, Spacing::*, Span, TokenStream, TokenTree};
+use syn::__private::ToTokens;
 use syn::spanned::Spanned as _;
 use syn::{
     AttrStyle, BareVariadic, Block, Expr, ExprBinary, ExprBlock, ExprBreak, ExprCast, ExprField,
@@ -2277,6 +2278,10 @@ impl<'c> Translation<'c> {
                     .kind
                     .get_type()
                     .ok_or_else(|| format_err!("Invalid expression type"))?;
+                let qual_ty = self.ast_context[id].kind.get_qual_type();
+                if qual_ty.map_or(false, |ty| ty.qualifiers.is_volatile) {
+                    Err(format_err!("volatile lvalue cannot be a const"))?;
+                }
                 let expr = self.convert_expr(ctx, id, None)?;
 
                 // Join ty and cur_ty to the smaller of the two types. If the
@@ -3106,12 +3111,13 @@ impl<'c> Translation<'c> {
                 }
             }
             _ => {
-                let addr_lhs = mk().set_mutbl(mutbl).borrow_expr(lhs);
-
-                let lhs_type = self.convert_type(lhs_type.ctype)?;
-                let ty = mk().set_mutbl(mutbl).ptr_ty(lhs_type);
-
-                mk().cast_expr(addr_lhs, ty)
+                // `addr_of!` rather than `&`: a reference to a device register permits extra loads.
+                let name = if write { "addr_of_mut" } else { "addr_of" };
+                mk().mac_expr(mk().mac(
+                    mk().abs_path(vec!["core", "ptr", name]),
+                    lhs.to_token_stream(),
+                    MacroDelimiter::Paren(Default::default()),
+                ))
             }
         };
         Ok(addr_lhs)
@@ -3444,7 +3450,7 @@ impl<'c> Translation<'c> {
                 }
             }
 
-            DeclRef(qual_ty, decl_id, lrvalue) => {
+            DeclRef(qual_ty, decl_id, _) => {
                 let decl = &self
                     .ast_context
                     .get_decl(&decl_id)
@@ -3489,12 +3495,6 @@ impl<'c> Translation<'c> {
                 }
 
                 let mut val = mk().path_expr(vec![rustname]);
-
-                // If the variable is volatile and used as something that isn't an LValue, this
-                // constitutes a volatile read.
-                if lrvalue.is_rvalue() && qual_ty.qualifiers.is_volatile {
-                    val = self.volatile_read(val, qual_ty)?;
-                }
 
                 // If the variable is actually an `EnumConstant`, we need to add a cast to the
                 // expected integral type. When modifying this, look at `Translation::enum_cast` -
@@ -3602,7 +3602,6 @@ impl<'c> Translation<'c> {
                             format_err!("Expected Variable offsetof to be a side-effect free")
                         })?;
                     let expr = mk().cast_expr(expr, mk().ident_ty("usize"));
-                    use syn::__private::ToTokens;
                     let index_expr = expr.to_token_stream();
 
                     // offset_of!(Struct, field[expr as usize]) as ty
@@ -3653,6 +3652,11 @@ impl<'c> Translation<'c> {
                     .kind
                     .get_qual_type()
                     .ok_or_else(|| format_err!("bad source type"))?;
+
+                if kind == CastKind::LValueToRValue && source_ty.qualifiers.is_volatile {
+                    let target_ty = override_ty.unwrap_or(ty);
+                    return self.convert_volatile_load(ctx, expr, source_ty, target_ty);
+                }
 
                 let val = if is_explicit {
                     // If we're casting a function, look for its declared ty to use as a more
@@ -3724,8 +3728,8 @@ impl<'c> Translation<'c> {
                 )
             }
 
-            Unary(type_id, op, arg, lrvalue) => {
-                self.convert_unary_operator(ctx, op, override_ty.unwrap_or(type_id), arg, lrvalue)
+            Unary(type_id, op, arg, _) => {
+                self.convert_unary_operator(ctx, op, override_ty.unwrap_or(type_id), arg)
             }
 
             Conditional(ty, cond, lhs, rhs) => {
@@ -4082,6 +4086,37 @@ impl<'c> Translation<'c> {
                 ..
             } => self.convert_atomic(ctx, name, ptr, order, val1, order_fail, val2, weak),
         }
+    }
+
+    /// C's `LValueToRValue` cast of a volatile lvalue: the one place a volatile load happens.
+    fn convert_volatile_load(
+        &self,
+        ctx: ExprContext,
+        expr: CExprId,
+        source_ty: CQualTypeId,
+        target_ty: CQualTypeId,
+    ) -> TranslationResult<WithStmts<Box<Expr>>> {
+        if ctx.is_const {
+            return Err(TranslationError::generic(
+                "Cannot read a volatile in a const expression",
+            ));
+        }
+
+        // Translate the lvalue as used even if the value isn't: the load still has to happen.
+        let mut val = self
+            .convert_expr(ctx.used(), expr, None)?
+            .result_map(|val| self.volatile_read(val, source_ty))?;
+
+        let is_record = matches!(
+            self.ast_context.resolve_type(target_ty.ctype).kind,
+            CTypeKind::Struct(_) | CTypeKind::Union(_)
+        );
+        if target_ty.ctype != source_ty.ctype && !is_record {
+            let ty = self.convert_type(target_ty.ctype)?;
+            val = val.map(|val| mk().cast_expr(val, ty));
+        }
+
+        self.convert_side_effects_expr(ctx, val, "Volatile load is not supposed to be used")
     }
 
     pub fn convert_constant(&self, constant: ConstIntExpr) -> TranslationResult<Box<Expr>> {

@@ -441,16 +441,30 @@ impl<'c> Translation<'c> {
                      lvalue: write,
                      rvalue: read,
                  }| {
+                    // C yields the stored value; re-reading a volatile would be a second load.
+                    let mut stored = None;
+                    let mut volatile_store = |val: Box<Expr>| -> TranslationResult<_> {
+                        let (stmts, val) = if ctx.is_used() {
+                            let name = self.renamer.borrow_mut().fresh();
+                            let local = mk().local(mk().ident_pat(&name), None, Some(val));
+                            stored = Some(mk().ident_expr(&name));
+                            (vec![mk().local_stmt(Box::new(local))], mk().ident_expr(name))
+                        } else {
+                            (vec![], val)
+                        };
+                        let store =
+                            self.volatile_write(write.clone(), initial_lhs_type_id, val)?;
+                        let mut store = WithStmts::new(stmts, store);
+                        store.set_unsafe();
+                        Ok(store)
+                    };
+
                     // Assignment expression itself
                     use c_ast::BinOp::*;
                     let assign_stmt = match op {
                         // Regular (possibly volatile) assignment
                         Assign if !is_volatile => WithStmts::new_val(mk().assign_expr(write, rhs)),
-                        Assign => WithStmts::new_unsafe_val(self.volatile_write(
-                            write,
-                            initial_lhs_type_id,
-                            rhs,
-                        )?),
+                        Assign => volatile_store(rhs)?,
 
                         // Anything volatile needs to be desugared into explicit reads and writes
                         op if is_volatile || is_unsigned_arith => {
@@ -501,11 +515,7 @@ impl<'c> Translation<'c> {
 
                             #[allow(clippy::let_and_return /* , reason = "block is large, so variable name helps" */)]
                             let write = if is_volatile {
-                                val.and_then(|val| {
-                                    TranslationResult::Ok(WithStmts::new_unsafe_val(
-                                        self.volatile_write(write, initial_lhs_type_id, val)?,
-                                    ))
-                                })?
+                                val.and_then(volatile_store)?
                             } else {
                                 val.map(|val| mk().assign_expr(write, val))
                             };
@@ -557,7 +567,8 @@ impl<'c> Translation<'c> {
                     };
 
                     assign_stmt.and_then(|assign_stmt| {
-                        Ok(WithStmts::new(vec![mk().semi_stmt(assign_stmt)], read))
+                        let value = stored.unwrap_or(read);
+                        Ok(WithStmts::new(vec![mk().semi_stmt(assign_stmt)], value))
                     })
                 },
             )
@@ -831,6 +842,13 @@ impl<'c> Translation<'c> {
 
                 let mut is_unsafe = false; // Track unsafety if we call `pointer::offset`.
 
+                // Reuse the saved value: a volatile must be loaded only once.
+                let read = if ty.qualifiers.is_volatile {
+                    mk().ident_expr(&val_name)
+                } else {
+                    read
+                };
+
                 // *p + 1
                 let val = if let &CTypeKind::Pointer(pointee) =
                     &self.ast_context.resolve_type(ty.ctype).kind
@@ -872,7 +890,7 @@ impl<'c> Translation<'c> {
                 };
 
                 let mut val = WithStmts::new(
-                    vec![save_old_val, mk().expr_stmt(assign_stmt)],
+                    vec![save_old_val, mk().semi_stmt(assign_stmt)],
                     mk().ident_expr(val_name),
                 );
                 if is_unsafe {
@@ -889,7 +907,6 @@ impl<'c> Translation<'c> {
         name: c_ast::UnOp,
         cqual_type: CQualTypeId,
         arg: CExprId,
-        lrvalue: LRValue,
     ) -> TranslationResult<WithStmts<Box<Expr>>> {
         let CQualTypeId { ctype, .. } = cqual_type;
         let resolved_ctype = self.ast_context.resolve_type(ctype);
@@ -900,7 +917,7 @@ impl<'c> Translation<'c> {
             c_ast::UnOp::PreDecrement => self.convert_pre_increment(ctx, cqual_type, false, arg),
             c_ast::UnOp::PostIncrement => self.convert_post_increment(ctx, cqual_type, true, arg),
             c_ast::UnOp::PostDecrement => self.convert_post_increment(ctx, cqual_type, false, arg),
-            c_ast::UnOp::Deref => self.convert_deref(ctx, cqual_type, arg, lrvalue),
+            c_ast::UnOp::Deref => self.convert_deref(ctx, cqual_type, arg),
             c_ast::UnOp::Plus => self.convert_expr(ctx.used(), arg, Some(cqual_type)), // promotion is explicit in the clang AST
 
             c_ast::UnOp::Negate => {

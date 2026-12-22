@@ -1,0 +1,86 @@
+---
+source: c2rust-transpile/tests/snapshots.rs
+expression: cat tests/snapshots/volatile.rs
+input_file: c2rust-transpile/tests/snapshots/volatile.c
+---
+#![allow(
+    dead_code,
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    unused_assignments,
+    unused_mut
+)]
+extern "C" {
+    static mut reg_global: u32_0;
+}
+pub type u32_0 = ::core::ffi::c_uint;
+pub type u8_0 = ::core::ffi::c_uchar;
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct regs {
+    pub status: u32_0,
+    pub fifo: [u8_0; 4],
+}
+#[no_mangle]
+pub unsafe extern "C" fn load_deref(mut p: *mut u32_0) -> u32_0 {
+    return ::core::ptr::read_volatile::<u32_0>(p as *const u32_0);
+}
+#[no_mangle]
+pub unsafe extern "C" fn load_cast(mut a: ::core::ffi::c_ulong) -> u32_0 {
+    return ::core::ptr::read_volatile::<u32_0>((a as *mut u32_0) as *const u32_0);
+}
+#[no_mangle]
+pub unsafe extern "C" fn load_local_ptr(mut a: ::core::ffi::c_ulong) -> u32_0 {
+    let mut r: *mut u32_0 = a as *mut u32_0;
+    return ::core::ptr::read_volatile::<u32_0>(r as *const u32_0);
+}
+#[no_mangle]
+pub unsafe extern "C" fn load_index(mut p: *mut u32_0, mut i: ::core::ffi::c_int) -> u32_0 {
+    return ::core::ptr::read_volatile::<u32_0>(p.offset(i as isize) as *const u32_0);
+}
+#[no_mangle]
+pub unsafe extern "C" fn load_field(mut r: *mut regs, mut i: ::core::ffi::c_int) -> u8_0 {
+    return ::core::ptr::read_volatile::<u8_0>(::core::ptr::addr_of!((*r).fifo[i as usize]));
+}
+#[no_mangle]
+pub unsafe extern "C" fn load_global() -> u32_0 {
+    return ::core::ptr::read_volatile::<u32_0>(::core::ptr::addr_of!(reg_global));
+}
+#[no_mangle]
+pub unsafe extern "C" fn load_macro() -> u32_0 {
+    return ::core::ptr::read_volatile::<u32_0>(
+        (0xbfbd9830 as ::core::ffi::c_uint as *mut u32_0) as *const u32_0,
+    );
+}
+#[no_mangle]
+pub unsafe extern "C" fn load_unused(mut p: *mut u32_0, mut r: *mut regs) {
+    ::core::ptr::read_volatile::<u32_0>(p as *const u32_0);
+    ::core::ptr::read_volatile::<u32_0>(p.offset(1 as ::core::ffi::c_int as isize) as *const u32_0);
+    ::core::ptr::read_volatile::<u32_0>(::core::ptr::addr_of!((*r).status));
+    ::core::ptr::read_volatile::<u32_0>(::core::ptr::addr_of!(reg_global));
+}
+#[no_mangle]
+pub unsafe extern "C" fn store_value(mut p: *mut u32_0) -> u32_0 {
+    let fresh0 = 5 as u32_0;
+    ::core::ptr::write_volatile(p, fresh0);
+    return fresh0;
+}
+#[no_mangle]
+pub unsafe extern "C" fn compound_value(mut p: *mut u32_0) -> u32_0 {
+    let fresh1 = ::core::ptr::read_volatile::<u32_0>(p as *const u32_0) | 8 as u32_0;
+    ::core::ptr::write_volatile(p, fresh1);
+    return fresh1;
+}
+#[no_mangle]
+pub unsafe extern "C" fn pre_increment(mut p: *mut u32_0) -> u32_0 {
+    let fresh2 = ::core::ptr::read_volatile::<u32_0>(p as *const u32_0).wrapping_add(1);
+    ::core::ptr::write_volatile(p, fresh2);
+    return fresh2;
+}
+#[no_mangle]
+pub unsafe extern "C" fn post_increment(mut p: *mut u32_0) -> u32_0 {
+    let fresh3 = ::core::ptr::read_volatile::<u32_0>(p as *const u32_0);
+    ::core::ptr::write_volatile(p, fresh3.wrapping_add(1));
+    return fresh3;
+}
