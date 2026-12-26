@@ -619,7 +619,27 @@ fn simplify_structure<Stmt: Clone>(structures: Vec<Structure<Stmt>>) -> Vec<Stru
                         terminator.clone()
                     };
 
-                match acc_structures.pop() {
+                // Merging copies `then` into every target without a branch of its own.
+                let copies_then = |m: &Structure<Stmt>| match m {
+                    Structure::Multiple { branches, then, .. } if !then.is_empty() => {
+                        let shared: IndexSet<&Label> = terminator
+                            .get_labels()
+                            .into_iter()
+                            .filter_map(|l| match l {
+                                StructureLabel::GoTo(to) if !branches.contains_key(to) => Some(to),
+                                _ => None,
+                            })
+                            .collect();
+                        shared.len() > 1
+                    }
+                    _ => false,
+                };
+
+                let next = match acc_structures.last() {
+                    Some(m) if copies_then(m) => None,
+                    _ => acc_structures.pop(),
+                };
+                match next {
                     Some(Structure::Multiple {
                         entries: _,
                         branches,

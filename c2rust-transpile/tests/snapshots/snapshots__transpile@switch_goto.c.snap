@@ -1,0 +1,69 @@
+---
+source: c2rust-transpile/tests/snapshots.rs
+expression: cat tests/snapshots/switch_goto.rs
+input_file: c2rust-transpile/tests/snapshots/switch_goto.c
+---
+#![allow(
+    dead_code,
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    unused_assignments,
+    unused_mut
+)]
+extern "C" {
+    fn h(_: ::core::ffi::c_int) -> ::core::ffi::c_int;
+}
+#[no_mangle]
+pub unsafe extern "C" fn switch_goto(mut x: ::core::ffi::c_uint) -> ::core::ffi::c_int {
+    let mut current_block: u64;
+    let mut v: ::core::ffi::c_int = 0;
+    if x > 100 as ::core::ffi::c_uint {
+        current_block = 7449816340049596492;
+    } else {
+        match x {
+            0 => {
+                current_block = 7449816340049596492;
+            }
+            1 => {
+                current_block = 8309094542346857627;
+            }
+            2 => {
+                current_block = 11988174493938177090;
+            }
+            3 => {
+                current_block = 1675675432029165084;
+            }
+            _ => {
+                current_block = 17998388530101778694;
+            }
+        }
+        match current_block {
+            7449816340049596492 => {}
+            _ => {
+                match current_block {
+                    17998388530101778694 => {
+                        v = 0 as ::core::ffi::c_int;
+                    }
+                    11988174493938177090 => {
+                        v = h(2 as ::core::ffi::c_int);
+                    }
+                    1675675432029165084 => {
+                        v = h(3 as ::core::ffi::c_int);
+                    }
+                    _ => {
+                        v = h(1 as ::core::ffi::c_int);
+                    }
+                }
+                current_block = 1394248824506584008;
+            }
+        }
+    }
+    match current_block {
+        7449816340049596492 => {
+            v = h(0 as ::core::ffi::c_int);
+        }
+        _ => {}
+    }
+    return v;
+}
